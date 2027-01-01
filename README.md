@@ -15,17 +15,17 @@ named after 脱皮 (molting): a running binary cleanly shedding its old executab
 
 ## benchmarks
 
-measured on GitHub Actions (`windows-latest`, `macos-latest` arm64, `ubuntu-latest`, `rustc 1.101.0`) with identical release flags (`opt-level = "z"`, `lto = "fat"`, `codegen-units = 1`, `panic = "abort"`, `strip = true`, warm offline cache). run it yourself with [scripts/bench.py](scripts/bench.py).
+added stripped binary size over a minimal rust cli baseline (`std::fs` + `Command`: 206.0 KiB windows, 313.3 KiB macos, 321.3 KiB linux). measured on GitHub Actions (`windows-latest`, `macos-latest` arm64, `ubuntu-latest`, `rustc 1.101.0`) with `opt-level = "z"`, `lto = "fat"`, `codegen-units = 1`, `panic = "abort"`, `strip = true`, warm offline cache. run it yourself with [scripts/bench.py](scripts/bench.py).
 
-| crate | scope | windows x64 | macos arm64 | linux x64 | deps (win / mac / lin) | clean build (win / mac / lin) |
+| crate | scope | added size (win x64) | added size (mac arm64) | added size (lin x64) | deps (win / mac / lin) | clean build (win / mac / lin) |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| minimal cli baseline | `std::fs` + `Command` | 206.0 KiB | 313.3 KiB | 321.3 KiB | 0 / 0 / 0 | 4.1 s / 8.0 s / 2.1 s |
-| `self-replace 1.5.1` | swap primitive only | 218.0 KiB | 296.5 KiB | 303.7 KiB | 9 / 10 / 10 | 3.2 s / 6.4 s / 3.3 s |
 | **`dappi 0.1.0`** | **full (HTTPS + minisign + SHA-256 + swap + pm)** | **+140.5 KiB** | **+149.5 KiB** | **+178.4 KiB** | **14 / 20 / 13** | **6.0 s / 11.4 s / 4.9 s** |
 | `update-informer 1.4.0` | check only (`ureq` + `rustls`) | +1,471.5 KiB (10.5x) | +1,371.8 KiB (9.2x) | +2,082.1 KiB (11.7x) | 55 / 54 / 54 | 47.9 s / 56.4 s / 44.9 s |
 | `axoupdater 0.10.3` | full (`cargo-dist`, no sigs) | +1,912.5 KiB (13.6x) | +1,733.9 KiB (11.6x) | +2,602.5 KiB (14.6x) | 176 / 167 / 164 | 73.6 s / 87.4 s / 45.6 s |
 | `self_update 1.4.0` (lean) | full (`ureq` + `rustls` + sig + sha2) | +2,927.0 KiB (20.8x) | +2,491.2 KiB (16.7x) | +3,743.0 KiB (21.0x) | 99 / 100 / 103 | 61.5 s / 71.6 s / 47.2 s |
 | `self_update 1.4.0` (default) | full (`reqwest` + `rustls` + tar.gz) | +3,202.0 KiB (22.8x) | +2,771.1 KiB (18.5x) | +4,111.6 KiB (23.0x) | 161 / 167 / 164 | 82.0 s / 101.2 s / 50.2 s |
+
+for reference, `self-replace 1.5.1` (file swap only, no HTTP, discovery, or verification) compiles to 218.0 / 296.5 / 303.7 KiB total across win / mac / lin, compared to 346.5 / 462.8 / 499.7 KiB total for `dappi`.
 
 linux x64 release runtime numbers (loopback TCP):
 - `HEAD /releases/latest` via `dlopen("libcurl.so.4")`: **323 us** median (vs 326 us `ureq`, 313 us warm `reqwest`, and 7,848 us shelling out to `curl` - 24.3x faster than subprocess `curl`).
