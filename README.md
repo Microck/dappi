@@ -1,27 +1,28 @@
 <div align="center">
 <h1>dappi</h1>
 <p>Ultra-lightweight, zero-TLS cross-OS auto-updater for Rust CLIs, desktop apps, and multi-binary bundles. Named after 脱皮 (molting): a running binary cleanly shedding its old executable in place.</p>
+<a href="https://github.com/Microck/dappi/actions/workflows/ci.yml"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/github/ci/Microck/dappi.svg?workflow=ci.yml&amp;branch=main&amp;variant=secondary&amp;size=xs&amp;logo=false&amp;mode=dark"><img src="https://shieldcn.dev/github/ci/Microck/dappi.svg?workflow=ci.yml&amp;branch=main&amp;variant=secondary&amp;size=xs&amp;logo=false&amp;mode=light" alt="CI status"></picture></a>
 </div>
 
 ## Why dappi
 
-Most Rust self-updaters pull in `reqwest`, `rustls`, `tokio`, and `serde_json`, adding 2.0 to 4.1 MiB to stripped release binaries. `dappi` uses each OS's built-in HTTPS stack and ships its own strict RFC 8259 JSON parser, SemVer parser, and staging primitives.
+Most Rust self-updaters pull in `reqwest`, `rustls`, `tokio`, and `serde_json`, adding 1.4 to 4.1 MiB to stripped release binaries. `dappi` uses each OS's built-in HTTPS stack and ships its own strict RFC 8259 JSON parser, SemVer parser, and staging primitives.
 
 Only two cross-platform Rust crates enter the dependency tree: `minisign-verify` (Ed25519 signature verification) and `sha2` (streaming SHA-256).
 
-### Benchmarks vs Rust updater crates (Linux x86_64)
+### Cross-OS benchmarks (GitHub Actions runners, `rustc 1.101.0`)
 
-Each crate was built in an isolated project with identical release flags (`opt-level = "z"`, `lto = "fat"`, `codegen-units = 1`, `panic = "abort"`, `strip = true`, `rustc 1.99.0`, offline cache warm):
+Measured via [scripts/bench.py](scripts/bench.py) across `windows-latest` (`x86_64-pc-windows-msvc`), `macos-latest` (`aarch64-apple-darwin`), and `ubuntu-latest` (`x86_64-unknown-linux-gnu`) using identical release settings (`opt-level = "z"`, `lto = "fat"`, `codegen-units = 1`, `panic = "abort"`, `strip = true`, offline warm cache):
 
-| Crate | Capabilities | Stripped binary | Overhead vs CLI | Compiled deps | Clean release build | Cold RSS |
+| Crate | Scope | Windows x64 overhead | macOS ARM64 overhead | Linux x64 overhead | Deps (Win / Mac / Lin) | Clean build (Win / Mac / Lin) |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Minimal CLI baseline | `std::fs` + `Command` | 321.9 KiB | - | 0 | 3.38 s | 2,104 KiB |
-| `self-replace 1.5.1` | Swap primitive only (no HTTP/crypto) | 306.1 KiB | swap only | 10 | 5.02 s | 2,088 KiB |
-| **`dappi 0.1.0`** | **Full (HTTPS + minisign + SHA-256 + tar + atomic swap + PM detect)** | **501.7 KiB** | **+179.8 KiB** | **12** | **7.18 s** | **2,196 KiB** |
-| `update-informer 1.4.0` | Check only (`ureq` + `rustls`) | 2,407.2 KiB | +2,085.3 KiB (11.6x) | 47 | 36.04 s | 2,884 KiB |
-| `axoupdater 0.10.3` | Full (`cargo-dist`, `reqwest` + `tokio`, no sigs) | 2,927.1 KiB | +2,605.2 KiB (14.5x) | 129 | 53.94 s | 3,384 KiB |
-| `self_update 1.4.0` (lean) | Full (`ureq` + `rustls` + `sha2` + `zipsign` + `tar.gz`) | 4,066.5 KiB | +3,744.6 KiB (20.8x) | 86 | 50.70 s | 3,396 KiB |
-| `self_update 1.4.0` (default) | Full (`reqwest` + `rustls` + `tar.gz` + progress bar) | 4,435.5 KiB | +4,113.6 KiB (22.9x) | 128 | 61.72 s | 3,816 KiB |
+| Minimal CLI baseline | `std::fs` + `Command` | 206.0 KiB total | 313.3 KiB total | 321.3 KiB total | 0 / 0 / 0 | 4.1 s / 8.0 s / 2.1 s |
+| `self-replace 1.5.1` | Swap primitive only | 218.0 KiB total | 296.5 KiB total | 303.7 KiB total | 9 / 10 / 10 | 3.2 s / 6.4 s / 3.3 s |
+| **`dappi 0.1.0`** | **Full (HTTPS + minisign + SHA-256 + swap + PM detect)** | **+140.5 KiB** | **+149.5 KiB** | **+178.4 KiB** | **14 / 20 / 13** | **6.0 s / 11.4 s / 4.9 s** |
+| `update-informer 1.4.0` | Check only (`ureq` + `rustls`) | +1,471.5 KiB (10.5x) | +1,371.8 KiB (9.2x) | +2,082.1 KiB (11.7x) | 55 / 54 / 54 | 47.9 s / 56.4 s / 44.9 s |
+| `axoupdater 0.10.3` | Full (`cargo-dist`, `reqwest` + `tokio`, no sigs) | +1,912.5 KiB (13.6x) | +1,733.9 KiB (11.6x) | +2,602.5 KiB (14.6x) | 176 / 167 / 164 | 73.6 s / 87.4 s / 45.6 s |
+| `self_update 1.4.0` (lean) | Full (`ureq` + `rustls` + `sha2` + `zipsign` + `tar.gz`) | +2,927.0 KiB (20.8x) | +2,491.2 KiB (16.7x) | +3,743.0 KiB (21.0x) | 99 / 100 / 103 | 61.5 s / 71.6 s / 47.2 s |
+| `self_update 1.4.0` (default) | Full (`reqwest` + `rustls` + `tar.gz` + progress bar) | +3,202.0 KiB (22.8x) | +2,771.1 KiB (18.5x) | +4,111.6 KiB (23.0x) | 161 / 167 / 164 | 82.0 s / 101.2 s / 50.2 s |
 
 Runtime microbenchmarks (release mode, Linux x86_64, loopback TCP):
 - **`HEAD /releases/latest` (`dlopen("libcurl.so.4")`):** 323 us median (vs 326 us for `ureq`, 313 us for warm `reqwest`, and 7,848 us for shelling out to the `curl` CLI - 24.3x faster than subprocess `curl`).
