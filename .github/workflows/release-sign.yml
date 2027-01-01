@@ -1,0 +1,117 @@
+name: Sign Release Checksums (minisign)
+
+# Reusable workflow that hashes all files in artifacts_dir into SHA256SUMS,
+# signs SHA256SUMS with minisign binding "<app_id>-release:v<version> ts=<unix>",
+# and optionally writes a static latest.json manifest.
+on:
+  workflow_call:
+    inputs:
+      app_id:
+        description: Short lowercase app identifier matching SignaturePolicy::for_app
+        required: true
+        type: string
+      version:
+        description: SemVer version without leading v (e.g. 0.2.0)
+        required: true
+        type: string
+      tag:
+        description: Release tag (e.g. v0.2.0)
+        required: true
+        type: string
+      download_base_url:
+        description: Optional HTTPS prefix for generating latest.json (e.g. https://github.com/owner/repo/releases/download/v0.2.0)
+        required: false
+        default: ""
+        type: string
+      notes_url:
+        description: Optional release notes URL for latest.json
+        required: false
+        default: ""
+        type: string
+      artifact_name:
+        description: Uploaded workflow artifact name containing release binaries
+        required: true
+        type: string
+      output_artifact_name:
+        description: Name of the signed output artifact to upload
+        required: false
+        default: signed-release-manifests
+        type: string
+    secrets:
+      MINISIGN_SECRET_KEY:
+        description: Contents of minisign.key
+        required: true
+      MINISIGN_PASSWORD:
+        description: Optional passphrase protecting MINISIGN_SECRET_KEY
+        required: false
+
+jobs:
+  sign:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.artifact_name }}
+          path: dist
+
+      - name: Install minisign
+        run: sudo apt-get update && sudo apt-get install -y minisign
+
+      - name: Generate and sign SHA256SUMS
+        env:
+          APP_ID: ${{ inputs.app_id }}
+          VERSION: ${{ inputs.version }}
+          TAG: ${{ inputs.tag }}
+          DOWNLOAD_BASE: ${{ inputs.download_base_url }}
+          NOTES_URL: ${{ inputs.notes_url }}
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          (cd dist && sha256sum -- * > ../out/SHA256SUMS)
+          chmod 0600 out/SHA256SUMS
+
+          KEY_FILE="$(mktemp)"
+          trap 'rm -f "$KEY_FILE"' EXIT
+          chmod 0600 "$KEY_FILE"
+          printf '%s
+' "$MINISIGN_SECRET_KEY" > "$KEY_FILE"
+
+          TS="$(date -u +%s)"
+          TRUSTED_COMMENT="${APP_ID}-release:v${VERSION} ts=${TS}"
+
+          if [ -n "${MINISIGN_PASSWORD:-}" ]; then
+            printf '%s
+' "$MINISIGN_PASSWORD" | minisign -S -s "$KEY_FILE"               -m out/SHA256SUMS -x out/SHA256SUMS.minisig               -t "$TRUSTED_COMMENT"
+          else
+            minisign -S -W -s "$KEY_FILE"               -m out/SHA256SUMS -x out/SHA256SUMS.minisig               -t "$TRUSTED_COMMENT"
+          fi
+
+          if [ -n "$DOWNLOAD_BASE" ]; then
+            python3 - <<'PY'
+          import json, os, pathlib
+          base = os.environ["DOWNLOAD_BASE"].rstrip("/")
+          dist = pathlib.Path("dist")
+          assets = {}
+          for p in sorted(dist.iterdir()):
+              if p.is_file():
+                  assets[p.name] = {"url": f"{base}/{p.name}", "size": p.stat().st_size}
+          manifest = {
+              "tag_name": os.environ["TAG"],
+              "html_url": os.environ["NOTES_URL"] or base,
+              "assets": assets,
+              "sha256sums": pathlib.Path("out/SHA256SUMS").read_text(),
+              "sha256sums_sig": pathlib.Path("out/SHA256SUMS.minisig").read_text(),
+          }
+          pathlib.Path("out/latest.json").write_text(json.dumps(manifest, indent=2) + "
+")
+          PY
+          fi
+
+      - name: Upload signed manifests
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.output_artifact_name }}
+          path: out/

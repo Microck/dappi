@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Test all features
+        run: cargo test --all-features
+      - name: Test default features
+        run: cargo test
+      - name: Test no-default-features
+        run: cargo test --no-default-features
+      - name: Clippy all targets
+        run: cargo clippy --all-targets --all-features -- -D warnings
+      - name: Clippy no-default-features
+        run: cargo clippy --all-targets --no-default-features -- -D warnings
+      - name: Live TLS 1.3 GitHub Releases discovery check
+        run: cargo run --example cli_self_update -- --check-repo Microck/ekorre
+
+  cross-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: >-
+            x86_64-unknown-linux-gnu
+            aarch64-unknown-linux-gnu
+            x86_64-pc-windows-msvc
+            aarch64-pc-windows-msvc
+            aarch64-apple-darwin
+            x86_64-apple-darwin
+      - name: Typecheck all six desktop targets
+        run: |
+          for t in             x86_64-unknown-linux-gnu             aarch64-unknown-linux-gnu             x86_64-pc-windows-msvc             aarch64-pc-windows-msvc             aarch64-apple-darwin             x86_64-apple-darwin; do
+            cargo check --target "$t" --all-features
+            cargo check --target "$t" --no-default-features
+          done

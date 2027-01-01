@@ -1,0 +1,80 @@
+[package]
+name = "dappi"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+description = "Ultra-lightweight, zero-TLS cross-OS auto-updater for Rust CLIs and desktop apps"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/Microck/dappi"
+readme = "README.md"
+keywords = ["updater", "auto-update", "self-update", "minisign", "lightweight"]
+categories = ["os", "command-line-utilities"]
+
+[features]
+default = ["native-transport", "detect-pm"]
+# Platform-native HTTPS transport (WinHTTP, NSURLSession, dlopen libcurl / curl).
+native-transport = []
+# Package-manager detection so managed installs skip self-update.
+detect-pm = []
+# Local IPC coordinator for desktop apps with a live tray + settings process.
+tray-ipc = []
+
+[dependencies]
+minisign-verify = "0.3"
+sha2 = "0.10"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Networking_WinHttp",
+    "Win32_Security",
+    "Win32_System_DataExchange",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+libc = "0.2"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "block2",
+    "NSData",
+    "NSDate",
+    "NSDictionary",
+    "NSError",
+    "NSOperation",
+    "NSString",
+    "NSURL",
+    "NSURLRequest",
+    "NSURLResponse",
+    "NSURLSession",
+] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
+[[example]]
+name = "cli_self_update"
+required-features = ["native-transport"]
+
+[[example]]
+name = "desktop_app"
+required-features = ["native-transport"]
+
+[[example]]
+name = "size_probe"
+required-features = ["native-transport"]
+
+[dev-dependencies]
+blake2 = "0.10"
+ed25519-compact = "2"
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
