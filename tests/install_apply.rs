@@ -200,3 +200,32 @@ fn unix_tray_ipc_coordinates_live_and_missing_trays() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[cfg(unix)]
+#[test]
+fn unix_swaps_leave_user_backups_intact() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = temp_test_dir("unix-backup");
+    let app = dir.join("app");
+    let staged = dir.join("staged");
+    let backup = dir.join("app.old");
+    fs::write(&app, b"original").unwrap();
+    fs::set_permissions(&app, fs::Permissions::from_mode(0o751)).unwrap();
+    fs::write(&backup, b"personal").unwrap();
+    fs::write(&staged, b"updated").unwrap();
+    swap_binaries_transactional(&[(app.clone(), staged.clone())]).unwrap();
+    assert_eq!(fs::read(&app).unwrap(), b"updated");
+    assert_eq!(
+        fs::metadata(&app).unwrap().permissions().mode() & 0o777,
+        0o751
+    );
+    assert_eq!(fs::read(&backup).unwrap(), b"personal");
+
+    fs::write(&staged, b"next").unwrap();
+    let helper = dir.join("helper.new");
+    fs::write(&helper, b"helper").unwrap();
+    swap_binaries_transactional(&[(app, staged), (dir.join("helper"), helper)]).unwrap();
+    assert_eq!(fs::read(backup).unwrap(), b"personal");
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 3);
+    fs::remove_dir_all(dir).unwrap();
+}

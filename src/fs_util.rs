@@ -17,7 +17,7 @@ pub fn unix_now() -> u64 {
         .as_secs()
 }
 
-fn unique_suffix() -> String {
+pub(crate) fn unique_suffix() -> String {
     let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)

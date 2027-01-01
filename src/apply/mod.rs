@@ -391,7 +391,8 @@ pub(crate) fn install_unix_tar_or_raw(
     })
 }
 
-/// Backup path used during atomic swaps (`<filename>.old`).
+#[cfg(windows)]
+/// Backup path used during Windows swaps (`<filename>.old`).
 pub(crate) fn backup_path(target: &Path) -> PathBuf {
     let mut name = target
         .file_name()
@@ -404,7 +405,8 @@ pub(crate) fn backup_path(target: &Path) -> PathBuf {
 /// Transactionally replaces one or more binaries on the same filesystem with automatic rollback.
 ///
 /// Every replacement is verified as a regular non-empty file and every existing target is verified
-/// not to be a directory before any live binary is moved. On Unix, backups are removed immediately
+/// not to be a directory before any live binary is moved. Unix replaces each target with one
+/// atomic rename. Multi-binary Unix swaps keep private rollback links and remove them
 /// upon commit; on Windows, `.old` backups remain until the previous PID exits and
 /// `cleanup_after_update` deletes them.
 pub fn swap_binaries_transactional(pairs: &[(PathBuf, PathBuf)]) -> Result<(), Error> {
@@ -434,6 +436,12 @@ pub fn swap_binaries_transactional(pairs: &[(PathBuf, PathBuf)]) -> Result<(), E
         crate::fs_util::copy_executable_mode(target, replacement)?;
     }
 
+    #[cfg(unix)]
+    if let [(target, replacement)] = pairs {
+        return fs::rename(replacement, target)
+            .map_err(|e| Error::io("moving updated binary into place", e));
+    }
+
     struct Moved {
         target: PathBuf,
         backup: Option<PathBuf>,
@@ -446,12 +454,24 @@ pub fn swap_binaries_transactional(pairs: &[(PathBuf, PathBuf)]) -> Result<(), E
     let commit_res: Result<(), Error> = (|| {
         for (target, replacement) in pairs {
             let backup = if fs::symlink_metadata(target).is_ok() {
-                let bak = backup_path(target);
-                if bak.exists() {
-                    let _ = fs::remove_file(&bak);
-                }
-                fs::rename(target, &bak)
-                    .map_err(|e| Error::io("moving current binary to backup", e))?;
+                #[cfg(unix)]
+                let bak = {
+                    let name = format!(".dappi-backup-{}", crate::fs_util::unique_suffix());
+                    let path = target.with_file_name(name);
+                    fs::hard_link(target, &path)
+                        .map_err(|e| Error::io("linking current binary for rollback", e))?;
+                    path
+                };
+                #[cfg(windows)]
+                let bak = {
+                    let path = backup_path(target);
+                    if path.exists() {
+                        let _ = fs::remove_file(&path);
+                    }
+                    fs::rename(target, &path)
+                        .map_err(|e| Error::io("moving current binary to backup", e))?;
+                    path
+                };
                 Some(bak)
             } else {
                 None
@@ -477,6 +497,12 @@ pub fn swap_binaries_transactional(pairs: &[(PathBuf, PathBuf)]) -> Result<(), E
                 let _ = fs::rename(&step.target, &step.replacement_orig);
             }
             if let Some(bak) = step.backup {
+                #[cfg(unix)]
+                if !step.installed {
+                    // The original still occupies its path, so rename would be a no-op.
+                    let _ = fs::remove_file(bak);
+                    continue;
+                }
                 let _ = fs::rename(&bak, &step.target);
             }
         }
@@ -650,6 +676,9 @@ pub fn cleanup_after_update(state_dir: &Path, binary_names: &[&str]) {
         }
     }
 
+    #[cfg(not(windows))]
+    let _ = binary_names;
+    #[cfg(windows)]
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
     {
