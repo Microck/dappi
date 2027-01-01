@@ -1,8 +1,5 @@
 name: Sign Release Checksums (minisign)
 
-# Reusable workflow that hashes all files in artifacts_dir into SHA256SUMS,
-# signs SHA256SUMS with minisign binding "<app_id>-release:v<version> ts=<unix>",
-# and optionally writes a static latest.json manifest.
 on:
   workflow_call:
     inputs:
@@ -19,7 +16,7 @@ on:
         required: true
         type: string
       download_base_url:
-        description: Optional HTTPS prefix for generating latest.json (e.g. https://github.com/owner/repo/releases/download/v0.2.0)
+        description: Optional HTTPS prefix for generating latest.json
         required: false
         default: ""
         type: string
@@ -76,28 +73,23 @@ jobs:
           KEY_FILE="$(mktemp)"
           trap 'rm -f "$KEY_FILE"' EXIT
           chmod 0600 "$KEY_FILE"
-          printf '%s
-' "$MINISIGN_SECRET_KEY" > "$KEY_FILE"
+          printf '%s\n' "$MINISIGN_SECRET_KEY" > "$KEY_FILE"
 
           TS="$(date -u +%s)"
           TRUSTED_COMMENT="${APP_ID}-release:v${VERSION} ts=${TS}"
 
           if [ -n "${MINISIGN_PASSWORD:-}" ]; then
-            printf '%s
-' "$MINISIGN_PASSWORD" | minisign -S -s "$KEY_FILE"               -m out/SHA256SUMS -x out/SHA256SUMS.minisig               -t "$TRUSTED_COMMENT"
+            printf '%s\n' "$MINISIGN_PASSWORD" | minisign -S -s "$KEY_FILE" -m out/SHA256SUMS -x out/SHA256SUMS.minisig -t "$TRUSTED_COMMENT"
           else
-            minisign -S -W -s "$KEY_FILE"               -m out/SHA256SUMS -x out/SHA256SUMS.minisig               -t "$TRUSTED_COMMENT"
+            minisign -S -W -s "$KEY_FILE" -m out/SHA256SUMS -x out/SHA256SUMS.minisig -t "$TRUSTED_COMMENT"
           fi
 
           if [ -n "$DOWNLOAD_BASE" ]; then
-            python3 - <<'PY'
+            python3 -c '
           import json, os, pathlib
           base = os.environ["DOWNLOAD_BASE"].rstrip("/")
           dist = pathlib.Path("dist")
-          assets = {}
-          for p in sorted(dist.iterdir()):
-              if p.is_file():
-                  assets[p.name] = {"url": f"{base}/{p.name}", "size": p.stat().st_size}
+          assets = {p.name: {"url": f"{base}/{p.name}", "size": p.stat().st_size} for p in sorted(dist.iterdir()) if p.is_file()}
           manifest = {
               "tag_name": os.environ["TAG"],
               "html_url": os.environ["NOTES_URL"] or base,
@@ -105,9 +97,8 @@ jobs:
               "sha256sums": pathlib.Path("out/SHA256SUMS").read_text(),
               "sha256sums_sig": pathlib.Path("out/SHA256SUMS.minisig").read_text(),
           }
-          pathlib.Path("out/latest.json").write_text(json.dumps(manifest, indent=2) + "
-")
-          PY
+          pathlib.Path("out/latest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+          '
           fi
 
       - name: Upload signed manifests

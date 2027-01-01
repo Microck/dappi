@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use common::{LoopbackHttpsTransport, LoopbackServer, RouteResponse, TestSigningKey};
 use dappi::{
-    AssetTarget, CheckResult, Error, PackageFormat, PublicKeys, SignaturePolicy, Source,
+    Arch, AssetTarget, CheckResult, Error, PackageFormat, PublicKeys, SignaturePolicy, Source,
     UpdateConfig, Updater, Version, sha256_hex, unix_now, verify_signed_sums,
 };
 
@@ -28,9 +28,10 @@ fn github_redirect_discovers_verifies_and_handles_no_releases() {
     let payload = b"#!/bin/sh
 echo v0.2.0
 ";
-    let asset = "demo-0.2.0-linux-amd64.bin";
-    let sums = format!("{}  {asset}
-", sha256_hex(payload));
+    let arch = Arch::current().unwrap().linux_name();
+    let asset_owned = format!("demo-0.2.0-linux-{arch}.bin");
+    let asset = asset_owned.as_str();
+    let sums = format!("{}  {asset}\n", sha256_hex(payload));
     let sig = key.sign(sums.as_bytes(), "demo-release:v0.2.0");
 
     let mut routes = HashMap::new();
@@ -123,9 +124,10 @@ fn static_manifest_source_and_dual_key_rotation() {
     let rogue_key = TestSigningKey::from_seed_byte(99);
 
     let payload = b"binary-v0.3.0";
-    let asset = "demo-0.3.0-linux-amd64.bin";
-    let sums = format!("{}  {asset}
-", sha256_hex(payload));
+    let arch = Arch::current().unwrap().linux_name();
+    let asset_owned = format!("demo-0.3.0-linux-{arch}.bin");
+    let asset = asset_owned.as_str();
+    let sums = format!("{}  {asset}\n", sha256_hex(payload));
     let sig_new = new_key.sign(sums.as_bytes(), &format!("demo-release:v0.3.0 ts={}", unix_now()));
 
     let manifest_json = format!(

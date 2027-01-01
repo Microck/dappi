@@ -327,16 +327,15 @@ pub fn macos_app_bundle(exe: &Path) -> Option<PathBuf> {
 
 /// Returns `true` when macOS launched the bundle from a read-only App Translocation mount.
 pub fn is_app_translocated(path: &Path) -> bool {
-    if normalize_path(path).contains("/AppTranslocation/") {
-        return true;
-    }
+    let by_path = normalize_path(path).contains("/AppTranslocation/");
     #[cfg(target_os = "macos")]
     {
-        if macos_sec_translocate_check(path) {
-            return true;
-        }
+        by_path || macos_sec_translocate_check(path)
     }
-    false
+    #[cfg(not(target_os = "macos"))]
+    {
+        by_path
+    }
 }
 
 /// Queries macOS `SecTranslocateIsTranslocatedURL` dynamically from `Security.framework` so
