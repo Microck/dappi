@@ -1,0 +1,122 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Verify tag matches Cargo.toml and CHANGELOG.md
+        id: meta
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          TAG_VERSION="${TAG#v}"
+          CARGO_VERSION="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')"
+          if [ "$TAG_VERSION" != "$CARGO_VERSION" ]; then
+            echo "Tag $TAG ($TAG_VERSION) does not match Cargo.toml version ($CARGO_VERSION)" >&2
+            exit 1
+          fi
+          python3 - "$TAG_VERSION" <<'PY'
+          import pathlib, re, sys
+          ver = sys.argv[1]
+          text = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
+          m = re.search(rf"^## \[{re.escape(ver)}\][^\n]*\n(.*?)(?=^## \[|\Z)", text, re.M | re.S)
+          if not m or not m.group(1).strip():
+              raise SystemExit(f"CHANGELOG.md is missing a non-empty section for [{ver}]")
+          print(f"Found CHANGELOG.md section for {ver} ({len(m.group(1).strip())} chars)")
+          PY
+          echo "version=$TAG_VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Dry-run crate packaging
+        run: cargo publish --dry-run --locked
+
+  test:
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Test all features
+        run: cargo test --all-features --locked
+      - name: Test no-default-features
+        run: cargo test --no-default-features --locked
+      - name: Clippy all targets
+        run: cargo clippy --all-targets --all-features --locked -- -D warnings
+
+  publish:
+    needs: [verify, test]
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Check if version is already published on crates.io
+        id: crates
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          set -euo pipefail
+          STATUS="$(curl -sS -o /dev/null -w '%{http_code}' -A 'dappi-release-ci' "https://crates.io/api/v1/crates/dappi/$VERSION")"
+          if [ "$STATUS" = "200" ]; then
+            echo "dappi $VERSION is already published on crates.io; skipping duplicate cargo publish."
+            echo "published=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "published=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Authenticate with crates.io (OIDC Trusted Publishing)
+        if: steps.crates.outputs.published != 'true'
+        id: auth
+        uses: rust-lang/crates-io-auth-action@v1
+
+      - name: Publish to crates.io
+        if: steps.crates.outputs.published != 'true'
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: cargo publish --locked
+
+      - name: Extract release notes from CHANGELOG.md
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          python3 - "$VERSION" <<'PY'
+          import pathlib, re, sys
+          ver = sys.argv[1]
+          text = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
+          m = re.search(rf"^## \[{re.escape(ver)}\][^\n]*\n(.*?)(?=^## \[|\Z)", text, re.M | re.S)
+          if not m:
+              raise SystemExit(f"missing changelog entry for {ver}")
+          notes = re.sub(r"\n\[[^\]]+\]:\s+https?://\S+\s*$", "", m.group(1).strip(), flags=re.M).strip()
+          pathlib.Path("release-notes.md").write_text(notes + "\n", encoding="utf-8")
+          PY
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "GitHub Release $TAG already exists."
+          else
+            gh release create "$TAG" --title "$TAG" --notes-file release-notes.md --latest
+          fi

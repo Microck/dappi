@@ -7,6 +7,7 @@ description = "A tiny, zero-TLS cross-OS auto-updater for Rust CLIs and desktop 
 license = "MIT"
 repository = "https://github.com/Microck/dappi"
 readme = "README.md"
+exclude = [".github/*", "scripts/*", "RELEASING.md"]
 keywords = ["updater", "auto-update", "self-update", "minisign", "lightweight"]
 categories = ["os", "command-line-utilities"]
 
