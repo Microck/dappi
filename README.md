@@ -43,7 +43,7 @@ linux x64 release runtime numbers (loopback TCP):
 
 ```toml
 [dependencies]
-dappi = { git = "https://github.com/Microck/dappi" }
+dappi = "0.1"
 ```
 
 ```rust
